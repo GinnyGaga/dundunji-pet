@@ -1,0 +1,159 @@
+from __future__ import annotations
+
+import argparse
+import subprocess
+import sys
+from pathlib import Path
+from typing import Optional
+
+from PyQt6.QtGui import QIcon
+from PyQt6.QtNetwork import QLocalServer, QLocalSocket
+from PyQt6.QtWidgets import QApplication, QSystemTrayIcon
+
+from dundun_pet.config import PetConfig
+from dundun_pet.pet_window import DundunPetWindow
+from dundun_pet.renderer import create_chicken_pixmap
+from dundun_pet.tray import DundunTrayIcon
+
+SINGLE_INSTANCE_SERVER_NAME = "DundunChickenDesktopPet_SingleInstance_v1"
+
+
+def parse_args(argv: list[str]) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="黄色墩墩鸡 Windows 桌面小宠物")
+    parser.add_argument(
+        "--demo-dance",
+        action="store_true",
+        help="启动后立即进入跳舞变大提醒状态（便于预览效果）",
+    )
+    parser.add_argument(
+        "--interval",
+        type=int,
+        default=None,
+        help="临时指定本次运行的提醒间隔（分钟，不会覆盖已保存的配置）",
+    )
+    parser.add_argument(
+        "--allow-multiple",
+        action="store_true",
+        help="允许同时运行多个墩墩鸡实例",
+    )
+    return parser.parse_args(argv)
+
+
+def _notify_existing_instance(server_name: str, demo_dance: bool) -> bool:
+    socket = QLocalSocket()
+    socket.connectToServer(server_name)
+    if not socket.waitForConnected(250):
+        return False
+    cmd = b"DANCE" if demo_dance else b"SHOW"
+    socket.write(cmd)
+    socket.flush()
+    socket.waitForBytesWritten(250)
+    socket.disconnectFromServer()
+    return True
+
+
+def _start_single_instance_server(server_name: str, pet: DundunPetWindow) -> Optional[QLocalServer]:
+    QLocalServer.removeServer(server_name)
+    server = QLocalServer(pet)
+    if not server.listen(server_name):
+        return None
+
+    def _on_new_connection() -> None:
+        while server.hasPendingConnections():
+            conn = server.nextPendingConnection()
+            if conn is None:
+                continue
+
+            def _handle_read(sock=conn) -> None:
+                data = bytes(sock.readAll()).strip()
+                if data == b"DANCE":
+                    pet.trigger_dance_now()
+                else:
+                    pet.show_and_raise()
+                    pet.state.poke()
+                sock.disconnectFromServer()
+                sock.deleteLater()
+
+            conn.readyRead.connect(_handle_read)
+
+    server.newConnection.connect(_on_new_connection)
+    return server
+
+
+def _build_restart_command(argv: list[str] | None = None) -> list[str]:
+    raw_args = list(sys.argv[1:] if argv is None else argv)
+    # Drop --demo-dance on restart so restarting returns to normal idle mode
+    filtered = [arg for arg in raw_args if arg != "--demo-dance"]
+    script_path = Path(__file__).resolve()
+    return [sys.executable, str(script_path), *filtered]
+
+
+def _spawn_restart_process(cmd: list[str]) -> None:
+    creationflags = 0
+    if sys.platform == "win32":
+        creationflags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(
+            subprocess, "CREATE_NEW_PROCESS_GROUP", 0
+        )
+    subprocess.Popen(
+        cmd,
+        cwd=str(Path(__file__).resolve().parent),
+        close_fds=True,
+        creationflags=creationflags,
+    )
+
+
+def main(argv: list[str] | None = None) -> int:
+    raw_argv = list(sys.argv[1:] if argv is None else argv)
+    args = parse_args(raw_argv)
+
+    app = QApplication(sys.argv)
+    app.setApplicationName("黄色墩墩鸡")
+    app.setQuitOnLastWindowClosed(False)
+
+    if not args.allow_multiple and _notify_existing_instance(SINGLE_INSTANCE_SERVER_NAME, args.demo_dance):
+        return 0
+
+    config = PetConfig.load()
+    app.setWindowIcon(QIcon(create_chicken_pixmap(64, config.body_color)))
+    pet = DundunPetWindow(config, interval_override=args.interval)
+
+    server = None
+    if not args.allow_multiple:
+        server = _start_single_instance_server(SINGLE_INSTANCE_SERVER_NAME, pet)
+
+    tray = None
+    if QSystemTrayIcon.isSystemTrayAvailable():
+        tray = DundunTrayIcon(pet)
+        tray.show()
+
+    def _quit() -> None:
+        if server is not None:
+            server.close()
+            QLocalServer.removeServer(SINGLE_INSTANCE_SERVER_NAME)
+        if tray is not None:
+            tray.hide()
+        app.quit()
+
+    def _restart() -> None:
+        pet._persist_anchor_position()
+        if server is not None:
+            server.close()
+            QLocalServer.removeServer(SINGLE_INSTANCE_SERVER_NAME)
+        if tray is not None:
+            tray.hide()
+        pet.close()
+        _spawn_restart_process(_build_restart_command(raw_argv))
+        app.quit()
+
+    pet.quit_requested.connect(_quit)
+    pet.restart_requested.connect(_restart)
+    pet.show()
+
+    if args.demo_dance:
+        pet.trigger_dance_now()
+
+    return app.exec()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

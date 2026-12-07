@@ -1,0 +1,11 @@
+{
+  "reminder_interval_minutes": 30,
+  "base_size": 136,
+  "dance_scale": 4.0,
+  "sound_enabled": true,
+  "always_on_top": true,
+  "show_bubble": true,
+  "body_color": "#F7F4EC",
+  "last_x": 1498,
+  "last_y": 809
+}
