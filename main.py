@@ -3,17 +3,42 @@ from __future__ import annotations
 import argparse
 import subprocess
 import sys
+import traceback
 from pathlib import Path
 from typing import Optional
 
-from PyQt6.QtGui import QIcon
-from PyQt6.QtNetwork import QLocalServer, QLocalSocket
-from PyQt6.QtWidgets import QApplication, QSystemTrayIcon
+try:
+    from PyQt6.QtGui import QIcon
+    from PyQt6.QtNetwork import QLocalServer, QLocalSocket
+    from PyQt6.QtWidgets import QApplication, QSystemTrayIcon
 
-from dundun_pet.config import PetConfig
-from dundun_pet.pet_window import DundunPetWindow
-from dundun_pet.renderer import create_chicken_pixmap
-from dundun_pet.tray import DundunTrayIcon
+    from dundun_pet.config import PetConfig
+    from dundun_pet.pet_window import DundunPetWindow
+    from dundun_pet.renderer import create_chicken_pixmap
+    from dundun_pet.tray import DundunTrayIcon
+except Exception as _import_exc:  # pragma: no cover - surfaced for pythonw users
+    if __name__ == "__main__":
+        _log_path = Path(__file__).resolve().parent / "startup_error.log"
+        _detail = traceback.format_exc()
+        try:
+            _log_path.write_text(_detail, encoding="utf-8")
+        except OSError:
+            pass
+        if sys.platform == "win32":
+            try:
+                import ctypes
+
+                ctypes.windll.user32.MessageBoxW(
+                    None,
+                    f"墩墩鸡启动失败，缺少依赖或模块异常：\n{_import_exc}\n\n"
+                    f"请双击 start_pet.bat 自动安装依赖，或查看 {_log_path.name}。",
+                    "墩墩鸡启动失败",
+                    0x10,
+                )
+            except Exception:
+                pass
+        raise
+    raise
 
 SINGLE_INSTANCE_SERVER_NAME = "DundunChickenDesktopPet_SingleInstance_v1"
 
@@ -156,4 +181,26 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    try:
+        raise SystemExit(main())
+    except SystemExit:
+        raise
+    except Exception as exc:  # pragma: no cover - prevent silent pythonw exit
+        log_path = Path(__file__).resolve().parent / "startup_error.log"
+        try:
+            log_path.write_text(traceback.format_exc(), encoding="utf-8")
+        except OSError:
+            pass
+        if sys.platform == "win32":
+            try:
+                import ctypes
+
+                ctypes.windll.user32.MessageBoxW(
+                    None,
+                    f"墩墩鸡运行时发生错误：\n{exc}\n\n详细日志已写入：{log_path.name}",
+                    "墩墩鸡启动失败",
+                    0x10,
+                )
+            except Exception:
+                pass
+        raise SystemExit(1)

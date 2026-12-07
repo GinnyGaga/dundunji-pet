@@ -17,15 +17,12 @@
 
 ## 如何运行
 
-1. 安装 Python 3.10 或更高版本（Windows）。
-2. 在项目目录下安装依赖：
-   ```powershell
-   pip install -r requirements.txt
-   ```
-3. 启动方式（任选其一）：
-   - **方式一（推荐，无黑框）**：直接双击 `start_pet.bat`。
-   - **方式二（命令行）**：
+1. 安装 Python 3.10 或更高版本（Windows，安装时勾选 **Add python.exe to PATH**）。
+2. 启动方式（任选其一）：
+   - **方式一（推荐，一键自动安装并无黑框启动）**：直接双击 `start_pet.bat`。首次运行时若尚未安装依赖，脚本会自动创建 `.venv` 并安装 `PyQt6`（官方源超时会自动切换清华镜像重试），完成后直接启动小鸡；后续双击将秒开且无黑框。
+   - **方式二（命令行手动安装）**：
      ```powershell
+     pip install -r requirements.txt
      python main.py
      ```
      若本地有虚拟环境也可运行：
