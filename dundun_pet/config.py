@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 import json
-import os
 import re
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Optional
+
+from dundun_pet.paths import app_data_dir
 
 DEFAULT_BODY_COLOR = "#FFF29C"
 
@@ -40,17 +41,7 @@ def color_preset_name(hex_color: str) -> Optional[str]:
 
 
 def _default_config_path() -> Path:
-    project_root = Path(__file__).resolve().parent.parent
-    local_path = project_root / "pet_config.json"
-    try:
-        project_root.mkdir(parents=True, exist_ok=True)
-        if os.access(project_root, os.W_OK):
-            return local_path
-    except OSError:
-        pass
-    appdata = Path(os.environ.get("APPDATA", Path.home())) / "DundunChicken"
-    appdata.mkdir(parents=True, exist_ok=True)
-    return appdata / "pet_config.json"
+    return app_data_dir() / "pet_config.json"
 
 
 @dataclass

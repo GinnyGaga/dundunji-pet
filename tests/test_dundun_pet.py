@@ -3,20 +3,23 @@ from __future__ import annotations
 import dataclasses
 import json
 import math
+import os
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from PyQt6.QtCore import QEvent, QPointF, QRectF, Qt
-from PyQt6.QtGui import QFont, QFontMetrics, QMouseEvent, QPainter, QPixmap
+from PyQt6.QtCore import QEvent, QEventLoop, QPointF, QRectF, Qt, QTimer
+from PyQt6.QtGui import QContextMenuEvent, QFont, QFontMetrics, QMouseEvent, QPainter, QPixmap
 from PyQt6.QtWidgets import QApplication, QMenu
 
-from dundun_pet.config import COLOR_PRESETS, DEFAULT_BODY_COLOR, PetConfig
+from dundun_pet.config import COLOR_PRESETS, DEFAULT_BODY_COLOR, PetConfig, _default_config_path
+from dundun_pet.paths import app_data_dir
 from dundun_pet.pet_window import DundunPetWindow, _CHIME_LOCK, _play_gentle_chime_async
 from dundun_pet.renderer import (
     LOCKED_DUNDUN_APPEARANCE,
@@ -26,13 +29,63 @@ from dundun_pet.renderer import (
 from dundun_pet.settings_dialog import SettingsDialog
 from dundun_pet.state import PetMode, PetState
 from dundun_pet.tray import DundunTrayIcon
-from main import _build_restart_command, _notify_existing_instance, _start_single_instance_server
+from main import (
+    _build_restart_command,
+    _handle_qt_exception,
+    _notify_existing_instance,
+    _spawn_restart_process,
+    _start_single_instance_server,
+)
 
 
 class DundunPetTestSuite(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.app = QApplication.instance() or QApplication([])
+
+    def test_frozen_config_persists_outside_bundle(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch.object(sys, "frozen", True, create=True), patch.dict(os.environ, {"APPDATA": tmp}):
+                expected_dir = Path(tmp) / "DundunChicken"
+                self.assertEqual(app_data_dir(), expected_dir)
+                self.assertEqual(_default_config_path(), expected_dir / "pet_config.json")
+                PetConfig(body_color="#FFC8D9", reminder_interval_minutes=30).save()
+                restored = PetConfig.load()
+                self.assertEqual(restored.body_color, "#FFC8D9")
+                self.assertEqual(restored.reminder_interval_minutes, 30)
+
+    def test_frozen_restart_launches_independent_executable(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            executable = str(Path(tmp) / "DundunChicken.exe")
+            with (
+                patch.object(sys, "frozen", True, create=True),
+                patch.object(sys, "executable", executable),
+                patch("main.subprocess.Popen") as popen,
+            ):
+                cmd = _build_restart_command(["--demo-dance", "--interval", "15"])
+                self.assertEqual(cmd, [executable, "--interval", "15"])
+                _spawn_restart_process(cmd)
+                popen.assert_called_once()
+                self.assertEqual(popen.call_args.args[0], cmd)
+                self.assertEqual(Path(popen.call_args.kwargs["cwd"]), Path(tmp).resolve())
+                self.assertEqual(popen.call_args.kwargs["env"]["PYINSTALLER_RESET_ENVIRONMENT"], "1")
+
+    def test_gui_callback_exception_is_logged_without_console(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            with (
+                patch("main.app_data_dir", return_value=Path(tmp)),
+                patch.object(sys, "platform", "test"),
+                patch.object(sys, "stderr", None),
+                patch("main.QApplication.instance") as instance,
+            ):
+                try:
+                    raise RuntimeError("context menu callback failed")
+                except RuntimeError:
+                    _handle_qt_exception(*sys.exc_info())
+                detail = (Path(tmp) / "startup_error.log").read_text(encoding="utf-8")
+                self.assertIn("RuntimeError: context menu callback failed", detail)
+                self.assertIn("Traceback", detail)
+                instance.return_value.exit.assert_called_once_with(1)
 
     def _mouse_event(
         self,
@@ -171,6 +224,37 @@ class DundunPetTestSuite(unittest.TestCase):
                 w.populate_menu(menu)
             self.assertEqual(len(menu.findChildren(QMenu)), 2)
             w.close()
+
+    def test_context_menu_opens_after_startup_and_reuses_owned_menu(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            w = DundunPetWindow(PetConfig(sound_enabled=False), config_path=Path(tmp) / "pet_config.json")
+            w.show()
+            errors = []
+            opened = []
+            try:
+                with patch.object(sys, "excepthook", lambda *exc: errors.append(exc)):
+                    for _ in range(3):
+                        loop = QEventLoop()
+
+                        def dismiss_menu():
+                            popup = QApplication.activePopupWidget()
+                            if isinstance(popup, QMenu):
+                                opened.append(popup)
+                                popup.close()
+                            loop.quit()
+
+                        QTimer.singleShot(20, dismiss_menu)
+                        pos = w.rect().center()
+                        event = QContextMenuEvent(QContextMenuEvent.Reason.Mouse, pos, w.mapToGlobal(pos))
+                        QApplication.postEvent(w, event)
+                        loop.exec()
+                        self.assertTrue(w.isVisible())
+                        self.assertTrue(w._timer.isActive())
+                self.assertEqual(errors, [])
+                self.assertEqual(len(opened), 3)
+                self.assertEqual(len(w.findChildren(QMenu, options=Qt.FindChildOption.FindDirectChildrenOnly)), 1)
+            finally:
+                w.close()
 
     def test_canvas_expands_for_long_speech_bubble_without_clipping(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
