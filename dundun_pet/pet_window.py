@@ -119,6 +119,9 @@ class DundunPetWindow(QWidget):
         self._drag_grab_offset: QPointF = QPointF()
         self._last_drag_global_x: float = 0.0
 
+        # Keep one owned menu alive across native Windows mouse events.
+        self._context_menu = QMenu(self)
+
         self._setup_window_flags()
         self._init_initial_position()
         self._sync_geometry(clamp_to_screen=True)
@@ -384,11 +387,15 @@ class DundunPetWindow(QWidget):
         super().mouseReleaseEvent(event)
 
     def contextMenuEvent(self, event: QContextMenuEvent) -> None:  # noqa: N802
-        menu = QMenu(self)
-        self.populate_menu(menu)
-        menu.exec(event.globalPos())
+        if not self._context_menu.isVisible():
+            self.populate_menu(self._context_menu)
+            # Return to Qt's main event loop instead of nesting a loop inside
+            # the native context-menu event while startup/paint events run.
+            self._context_menu.popup(event.globalPos())
+        event.accept()
 
     def closeEvent(self, event) -> None:  # noqa: N802
+        self._context_menu.close()
         self._timer.stop()
         super().closeEvent(event)
 

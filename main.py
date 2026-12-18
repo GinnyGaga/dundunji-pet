@@ -6,6 +6,7 @@ import subprocess
 import sys
 import traceback
 from pathlib import Path
+from types import TracebackType
 from typing import Optional
 
 from dundun_pet.paths import app_data_dir
@@ -44,6 +45,40 @@ except Exception as _import_exc:  # pragma: no cover - surfaced for pythonw user
     raise
 
 SINGLE_INSTANCE_SERVER_NAME = "DundunChickenDesktopPet_SingleInstance_v1"
+
+
+def _handle_qt_exception(
+    exc_type: type[BaseException], exc: BaseException, tb: TracebackType | None
+) -> None:
+    """Qt callbacks bypass the try/except surrounding app.exec()."""
+    detail = "".join(traceback.format_exception(exc_type, exc, tb))
+    log_location = "startup_error.log"
+    try:
+        log_path = app_data_dir() / log_location
+        log_path.write_text(detail, encoding="utf-8")
+        log_location = str(log_path)
+    except OSError:
+        pass
+    if sys.stderr is not None:
+        try:
+            sys.stderr.write(detail)
+        except (OSError, ValueError):
+            pass
+    if sys.platform == "win32":
+        try:
+            import ctypes
+
+            ctypes.windll.user32.MessageBoxW(
+                None,
+                f"墩墩鸡运行时发生错误：\n{exc}\n\n详细日志：{log_location}",
+                "墩墩鸡运行错误",
+                0x10,
+            )
+        except Exception:
+            pass
+    app = QApplication.instance()
+    if app is not None:
+        app.exit(1)
 
 
 def parse_args(argv: list[str]) -> argparse.Namespace:
@@ -192,6 +227,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    sys.excepthook = _handle_qt_exception
     try:
         raise SystemExit(main())
     except SystemExit:
