@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 import argparse
+import os
 import subprocess
 import sys
 import traceback
 from pathlib import Path
 from typing import Optional
+
+from dundun_pet.paths import app_data_dir
 
 try:
     from PyQt6.QtGui import QIcon
@@ -18,9 +21,9 @@ try:
     from dundun_pet.tray import DundunTrayIcon
 except Exception as _import_exc:  # pragma: no cover - surfaced for pythonw users
     if __name__ == "__main__":
-        _log_path = Path(__file__).resolve().parent / "startup_error.log"
         _detail = traceback.format_exc()
         try:
+            _log_path = app_data_dir() / "startup_error.log"
             _log_path.write_text(_detail, encoding="utf-8")
         except OSError:
             pass
@@ -31,7 +34,7 @@ except Exception as _import_exc:  # pragma: no cover - surfaced for pythonw user
                 ctypes.windll.user32.MessageBoxW(
                     None,
                     f"墩墩鸡启动失败，缺少依赖或模块异常：\n{_import_exc}\n\n"
-                    f"请双击 start_pet.bat 自动安装依赖，或查看 {_log_path.name}。",
+                    "请查看 startup_error.log（EXE 版位于 %APPDATA%\\DundunChicken）。",
                     "墩墩鸡启动失败",
                     0x10,
                 )
@@ -109,11 +112,18 @@ def _build_restart_command(argv: list[str] | None = None) -> list[str]:
     raw_args = list(sys.argv[1:] if argv is None else argv)
     # Drop --demo-dance on restart so restarting returns to normal idle mode
     filtered = [arg for arg in raw_args if arg != "--demo-dance"]
+    if getattr(sys, "frozen", False):
+        return [sys.executable, *filtered]
     script_path = Path(__file__).resolve()
     return [sys.executable, str(script_path), *filtered]
 
 
 def _spawn_restart_process(cmd: list[str]) -> None:
+    frozen = getattr(sys, "frozen", False)
+    env = os.environ.copy()
+    if frozen:
+        # A restarted onefile app must unpack its own resources before we exit.
+        env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
     creationflags = 0
     if sys.platform == "win32":
         creationflags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(
@@ -121,7 +131,8 @@ def _spawn_restart_process(cmd: list[str]) -> None:
         )
     subprocess.Popen(
         cmd,
-        cwd=str(Path(__file__).resolve().parent),
+        cwd=str(Path(sys.executable).resolve().parent if frozen else Path(__file__).resolve().parent),
+        env=env,
         close_fds=True,
         creationflags=creationflags,
     )
@@ -186,8 +197,8 @@ if __name__ == "__main__":
     except SystemExit:
         raise
     except Exception as exc:  # pragma: no cover - prevent silent pythonw exit
-        log_path = Path(__file__).resolve().parent / "startup_error.log"
         try:
+            log_path = app_data_dir() / "startup_error.log"
             log_path.write_text(traceback.format_exc(), encoding="utf-8")
         except OSError:
             pass
@@ -197,7 +208,8 @@ if __name__ == "__main__":
 
                 ctypes.windll.user32.MessageBoxW(
                     None,
-                    f"墩墩鸡运行时发生错误：\n{exc}\n\n详细日志已写入：{log_path.name}",
+                    f"墩墩鸡运行时发生错误：\n{exc}\n\n"
+                    "请查看 startup_error.log（EXE 版位于 %APPDATA%\\DundunChicken）。",
                     "墩墩鸡启动失败",
                     0x10,
                 )

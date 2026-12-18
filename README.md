@@ -30,4 +30,20 @@
      .\.venv\Scripts\python.exe main.py
      ```
 
-> 打包发给别人时，只需打包源码文件（`main.py`、`dundun_pet/`、`requirements.txt`、`start_pet.bat`、`README.md`），无需包含 `.venv/`。
+## 打包为 Windows EXE
+
+在 Windows 上安装 Python 3.10+ 后，双击项目根目录的 `build_windows.bat`。脚本会自动创建独立的 `.venv-build` 环境、安装依赖，并使用 PyInstaller 生成无控制台窗口的单文件程序：
+
+```text
+dist\DundunChicken.exe
+```
+
+将这个 EXE 文件发给其他 Windows 用户即可，目标电脑无需安装 Python 或额外复制源码、依赖。EXE 的架构取决于打包时使用的 Python（例如 64 位 Python 生成 64 位 EXE）；请在目标 Windows 版本上验证运行。首次打包需要联网下载依赖，单文件版每次启动时需要短暂解压。
+
+也可以在 PowerShell 中运行（`--no-pause` 用于终端或 CI，不等待按键，失败返回非零退出码）：
+
+```powershell
+.\build_windows.bat --no-pause
+```
+
+EXE 版的设置和启动错误日志分别保存在 `%APPDATA%\DundunChicken\pet_config.json` 和 `%APPDATA%\DundunChicken\startup_error.log`，更新或移动 EXE 后仍会保留设置。源码运行仍优先使用项目目录的配置。打包使用默认设置，不会包含开发者的 `pet_config.json`。关闭已运行的 EXE 后再重新打包，避免输出文件被占用。
